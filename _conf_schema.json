@@ -1,0 +1,124 @@
+{
+  "qqpilot": {
+    "type": "object",
+    "description": "QQPilot 辅助程序",
+    "hint": "这些程序是可选的。目录应指向 QQPilot 的 data 目录（Windows），或 QQPilotLinux-Next 仓库根目录（Linux）。找不到程序时会自动回退到历史会话判断与响应附件。",
+    "items": {
+      "qqpilot_dir": {
+        "type": "string",
+        "description": "QQPilot 程序目录",
+        "default": "",
+        "hint": "例如 Windows: ...\\QQPilot\\data（里面有 config.ini、get_chat_name.exe、UploadFiles.exe）；Linux: .../QQPilotLinux-Next（里面有 scripts/get_chat_name.sh、scripts/UploadFiles.sh）。留空表示不使用辅助程序。"
+      },
+      "use_get_chat_name": {
+        "type": "bool",
+        "description": "用 get_chat_name 读取当前聊天名称",
+        "default": true,
+        "hint": "启用且找到程序时，用 OCR 得到的群名/联系人名作为会话归类依据。程序不存在、OCR 失败或返回空时，回退到历史消息重合与参与者判断。"
+      },
+      "use_upload_files": {
+        "type": "bool",
+        "description": "用 UploadFiles 直接发送文件附件",
+        "default": true,
+        "hint": "启用且找到程序时，AstrBot 回复里的文件/视频会立即发送到当前 QQ 聊天。程序不存在或发送失败时，文件会放回 ChatCompletion 的 files 响应字段。"
+      },
+      "helper_timeout_sec": {
+        "type": "int",
+        "description": "辅助程序超时（秒）",
+        "default": 90,
+        "hint": "单次调用 get_chat_name 或 UploadFiles 的最长等待时间。"
+      }
+    }
+  },
+  "server": {
+    "type": "object",
+    "description": "HTTP 服务",
+    "items": {
+      "host": {
+        "type": "string",
+        "description": "监听地址",
+        "default": "127.0.0.1",
+        "hint": "QQPilot 与 AstrBot 在同一台机器时保持 127.0.0.1；需要局域网访问时改为 0.0.0.0 并设置访问令牌。"
+      },
+      "port": {
+        "type": "int",
+        "description": "监听端口",
+        "default": 7749,
+        "hint": "QQPilot 的 server_url 填 http://127.0.0.1:<端口>/v1。"
+      },
+      "auth_token": {
+        "type": "string",
+        "description": "访问令牌（可选）",
+        "default": "",
+        "secret": true,
+        "hint": "填写后，QQPilot 的 api_key 必须与它一致（请求使用 Authorization: Bearer <token>）。"
+      },
+      "max_body_mb": {
+        "type": "int",
+        "description": "请求体上限（MB）",
+        "default": 32,
+        "hint": "QQPilot 的图片以 base64 放在请求中，太小会导致带图请求被拒绝。"
+      }
+    }
+  },
+  "reply": {
+    "type": "object",
+    "description": "回复等待",
+    "items": {
+      "total_timeout_sec": {
+        "type": "float",
+        "description": "单次请求总超时（秒）",
+        "default": 120.0,
+        "hint": "从提交消息到 AstrBot 产生回复最多等待多久。QQPilot 自身的远程请求超时应不小于该值。"
+      },
+      "idle_timeout_sec": {
+        "type": "float",
+        "description": "回复后空闲超时（秒）",
+        "default": 15.0,
+        "hint": "收到第一条回复后，连续多久没有新回复就结束本次请求。"
+      }
+    }
+  },
+  "conversation": {
+    "type": "object",
+    "description": "会话归类回退",
+    "hint": "这些参数仅在 get_chat_name 未启用、找不到程序或调用失败时用于从聊天记录推断群聊。",
+    "items": {
+      "single_user_as_private": {
+        "type": "bool",
+        "description": "只有一个用户时按私聊处理",
+        "default": true
+      },
+      "overlap_threshold": {
+        "type": "float",
+        "description": "历史消息重合阈值",
+        "default": 0.1,
+        "hint": "当前请求的历史消息与已有群聊重合比例达到该值时归入该群。"
+      },
+      "member_overlap_threshold": {
+        "type": "float",
+        "description": "参与者重合阈值",
+        "default": 0.8,
+        "hint": "没有足够历史重合时，参与者重合比例达到该值且会话足够新也可归入已有群聊。"
+      },
+      "retention_days": {
+        "type": "int",
+        "description": "会话记录保留天数",
+        "default": 0,
+        "hint": "0 表示永久保留。"
+      }
+    }
+  },
+  "debug": {
+    "type": "object",
+    "description": "调试",
+    "items": {
+      "log_requests": {
+        "type": "bool",
+        "description": "记录请求概况",
+        "default": false,
+        "hint": "只记录消息数量、模型与归类等信息，不记录完整聊天内容。"
+      }
+    }
+  }
+}

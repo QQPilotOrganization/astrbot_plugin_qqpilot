@@ -1,52 +1,14 @@
-# Keep the name and author **STABLE** after publishing. Together they form the plugin ID.
-name: helloworld
-author: Soulter
-version: "v1.3.0"
-desc: AstrBot 插件示例。
-
-display_name: Hello World
-repo: https://github.com/Soulter/helloworld
-
-# Optional examples. Uncomment and customize the fields you need. See: https://docs.astrbot.app/dev/star/plugin-new.html#plugin-metadata
-# short_desc: 回复问候并复述收到的消息。
-# category: utility # Recommend: utility, ai_context, entertainment, game, media, productivity, integration, platform_adapter, provider_adapter, other. See: https://docs.astrbot.app/dev/star/plugin-new.html#%E6%8E%A8%E8%8D%90%E7%9A%84%E6%8F%92%E4%BB%B6%E5%B8%82%E5%9C%BA%E5%88%86%E7%B1%BB
-# tags:
-#   - example
-# social_link: https://github.com/Soulter
-# support_platforms:
-#   - aiocqhttp
-#   - qq_official
-#   - qq_official_webhook
-#   - lark
-#   - weixin_oc
-#   - telegram
-#   - discord
-# astrbot_version: ">=4.30.0"
-
-# contributors:
-#   - name: Soulter
-#     contact:
-#       email: plugins@example.org
-#       homepage: https://github.com/Soulter
-# links:
-#   homepage: https://github.com/Soulter/helloworld
-#   issues: https://github.com/Soulter/helloworld/issues
-#   documentation: https://example.org/docs
-#   community: https://example.org/community
-#   funding:
-#     github: https://github.com/sponsors/your-name
-#     afdian: https://afdian.com/a/your-name
-#     open_collective: https://opencollective.com/your-project
-#     buy_me_a_coffee: https://buymeacoffee.com/your-name
-#     patreon: https://www.patreon.com/your-name
-#     ko_fi: https://ko-fi.com/your-name
-#     custom:
-#       - https://example.org/support
-
-# Only use this field when your plugin needs views. See: https://docs.astrbot.app/dev/star/guides/plugin-views/
-# views:
-#   - name: greeting
-#     target: plugin_page
-#     title: Greeting
-#     description: Display greeting plugin webui in AstrBot WebUI
-#     version: 1
+name: astrbot_plugin_qqpilot
+author: QQPilotOrganization
+version: "v1.0.0"
+desc: 把 QQPilot / QQPilotLinux-Next 接入 AstrBot。提供 OpenAI 兼容的 ChatCompletion 接口，支持文本、图片、音频、文件、会话归类与消息去重。
+short_desc: QQPilot / QQPilotLinux-Next 与 AstrBot 的连接插件
+display_name: QQPilot 接入
+repo: https://github.com/QQPilotOrganization/astrbot_plugin_qqpilot
+category: platform_adapter
+tags:
+  - qqpilot
+  - openai
+  - chat-completion
+  - bridge
+astrbot_version: ">=4.30.0"
