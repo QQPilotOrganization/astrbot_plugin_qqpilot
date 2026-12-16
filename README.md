@@ -1,4 +1,6 @@
-# astrbot-plugin-helloworld
+# astrbot_plugin_qqpilot
+
+WIP | 尚未完成正处于新建文件夹状态
 
 AstrBot 插件模板 / A template plugin for AstrBot plugin feature
 
