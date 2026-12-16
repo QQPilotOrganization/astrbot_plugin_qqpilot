@@ -77,13 +77,15 @@ class InboundMessage:
     @property
     def plain_text(self) -> str:
         """Return text suitable for AstrBot, with an image placeholder."""
-
-        text = self.content.strip()
-        if text:
-            return text
-        if self.images:
-            return "[图片]"
-        return ""
+        try:
+            text = self.content.strip()
+            if text:
+                return text
+            if self.images:
+                return "[图片]"
+            return ""
+        except:
+            return str(self.content)
 
 
 @dataclass
@@ -285,10 +287,18 @@ def parse_chat_request(
             messages.append(record)
 
     if not messages:
-        raise RequestError(
-            400,
-            "messages 中没有可识别的 [time] [username] [content] 聊天记录",
+        incoming_messages2: list[InboundMessage] =[]
+        for raw_msg in raw_messages:
+            incoming_messages2.append(InboundMessage(str(time.time()),username="",content=str(raw_msg) ,timestamp_seconds=time.time() )  )
+        return ParsedChatRequest(
+                model=model,
+                stream=bool(body.get("stream", False)),
+                messages=incoming_messages2,
         )
+        # raise RequestError(
+        #     400,
+        #     "messages 中没有可识别的 [time] [username] [content] 聊天记录",
+        # )
 
     return ParsedChatRequest(
         model=model,
