@@ -241,5 +241,68 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(detail)
 
 
+class _FakeHelperRunner(helpers.HelperRunner):
+    def __init__(self, responses, writer=None):
+        super().__init__("")
+        self.responses = list(responses)
+        self.calls = []
+        self.writer = writer
+
+    async def _run(self, path, args):
+        self.calls.append(list(args))
+        if self.writer is not None:
+            self.writer(args)
+        return self.responses.pop(0) if self.responses else None
+
+
+class WindowsChatNameTests(unittest.IsolatedAsyncioTestCase):
+    V1_HELP = (
+        "get_chat_name :截图后使用OCR读取聊天名称\n"
+        "选项:\n  -l, --language <语言>\n  -o, --output <文件>\n"
+    )
+    V2_HELP = "截图后读取指定位置的群聊名称。\n"
+
+    async def test_v2_is_detected_from_help_and_read_from_stdout(self):
+        runner = _FakeHelperRunner(
+            [(0, self.V2_HELP, ""), (0, "测试群 (53)\n", "")]
+        )
+        runner.get_chat_name_path = Path("get_chat_name.exe")
+        name = await runner.get_chat_name()
+        self.assertEqual(name, "测试群 (53)")
+        self.assertEqual(runner.calls, [["-h"], []])
+
+    async def test_v1_output_file_is_read_with_language_option(self):
+        def write_output(args):
+            if "-o" in args:
+                Path(args[-1]).write_text("Windows OCR 群名", encoding="utf-8")
+
+        runner = _FakeHelperRunner(
+            [(0, self.V1_HELP, ""), (0, "", "")], writer=write_output
+        )
+        runner.get_chat_name_path = Path("get_chat_name.exe")
+        name = await runner.get_chat_name()
+        self.assertEqual(name, "Windows OCR 群名")
+        self.assertEqual(runner.calls[0], ["-h"])
+        self.assertEqual(runner.calls[1][:2], ["-l", "zh-Hans-CN"])
+        self.assertEqual(runner.calls[1][2], "-o")
+
+    async def test_failed_first_attempt_retries_without_arguments(self):
+        runner = _FakeHelperRunner(
+            [
+                (0, self.V1_HELP, ""),
+                (2, "", "语言包不可用"),
+                (0, "回退后的名称", ""),
+            ]
+        )
+        runner.get_chat_name_path = Path("get_chat_name.exe")
+        name = await runner.get_chat_name()
+        self.assertEqual(name, "回退后的名称")
+        self.assertEqual(runner.calls[0], ["-h"])
+        self.assertEqual(runner.calls[2], [])
+
+    def test_config_generation_message_is_not_a_chat_name(self):
+        self.assertEqual(helpers.normalize_chat_name("不存在配置文件，自动生成。"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

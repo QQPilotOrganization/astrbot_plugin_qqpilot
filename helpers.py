@@ -22,7 +22,9 @@ from typing import Optional, Sequence
 _HELPER_FILES: dict[str, tuple[str, ...]] = {
     "get_chat_name": (
         "get_chat_name.exe",
+        "get_chat_name2.exe",
         "get_chat_name",
+        "get_chat_name2",
         "get_chat_name.sh",
         "scripts/get_chat_name.sh",
         "scripts/get_chat_name",
@@ -43,12 +45,21 @@ _HELPER_FILES: dict[str, tuple[str, ...]] = {
 
 _UPLOAD_BATCH_SIZE = 8
 
+_NON_NAME_MARKERS = (
+    "不存在配置文件，自动生成",
+    "截图后读取指定位置的群聊名称",
+    "get_chat_name（远程 OCR）",
+    "get_chat_name :",
+)
+
 
 def normalize_chat_name(raw: str) -> str:
     """Reduce noisy OCR output to one usable chat title line."""
 
     text = (raw or "").replace("\ufeff", "").strip()
     if not text:
+        return ""
+    if any(marker in text for marker in _NON_NAME_MARKERS):
         return ""
     for line in text.splitlines():
         candidate = " ".join(line.strip().strip("\"'“”").split())
@@ -138,6 +149,7 @@ class HelperRunner:
         self.logger = logger or logging.getLogger(__name__)
         self.get_chat_name_path: Optional[Path] = None
         self.upload_files_path: Optional[Path] = None
+        self._chat_name_mode: Optional[str] = None
         self.refresh()
 
     def refresh(self) -> None:
@@ -145,6 +157,7 @@ class HelperRunner:
 
         self.get_chat_name_path = find_helper(self.directory, "get_chat_name")
         self.upload_files_path = find_helper(self.directory, "upload_files")
+        self._chat_name_mode = None
 
     @property
     def has_get_chat_name(self) -> bool:
@@ -243,7 +256,12 @@ class HelperRunner:
                 return None
             raw = _extract_linux_chat_name(stdout)
         else:
-            raw = await self._get_chat_name_windows(path)
+            if self._chat_name_mode is None:
+                self._chat_name_mode = await self._detect_windows_chat_name_mode(path)
+            if self._chat_name_mode == "v2":
+                raw = await self._get_chat_name_v2(path)
+            else:
+                raw = await self._get_chat_name_windows(path)
 
         name = normalize_chat_name(raw or "")
         if not name:
@@ -253,6 +271,43 @@ class HelperRunner:
             return None
         return name
 
+    async def _detect_windows_chat_name_mode(self, path: Path) -> str:
+        """Tell the Windows helper variants apart from their ``-h`` text.
+
+        ``get_chat_name`` v1 (Windows OCR) prints an option list containing
+        ``-l`` and ``-o``. ``get_chat_name2`` only handles ``-h`` and prints
+        one description line; it always writes the title to stdout.
+        """
+
+        result = await self._run(path, ["-h"])
+        if result is None:
+            return "unknown"
+        _code, stdout, stderr = result
+        text = f"{stdout}\n{stderr}"
+        if "截图后读取指定位置的群聊名称" in text:
+            return "v2"
+        if ("-l" in text or "--language" in text) and (
+            "-o" in text or "--output" in text
+        ):
+            return "v1"
+        return "unknown"
+
+    async def _get_chat_name_v2(self, path: Path) -> str:
+        """Read get_chat_name2's stdout-only result."""
+
+        result = await self._run(path, [])
+        if result is None:
+            return ""
+        code, stdout, stderr = result
+        if code != 0:
+            self.logger.warning(
+                "get_chat_name2 failed (exit %s): %s",
+                code,
+                (stderr or stdout).strip()[:500],
+            )
+            return ""
+        return stdout
+
     async def _get_chat_name_windows(self, path: Path) -> str:
         temp_path = Path(tempfile.gettempdir()) / (
             f"astrbot-qqpilot-chat-name-{os.getpid()}-{uuid.uuid4().hex}.txt"
@@ -261,20 +316,32 @@ class HelperRunner:
             result = await self._run(
                 path, ["-l", "zh-Hans-CN", "-o", str(temp_path)]
             )
-            raw = _read_text_file(temp_path)
+            raw = _pick_windows_chat_name(result, temp_path)
+            if raw:
+                return raw
+
+            # get_chat_name v2 ignores -l/-o and prints the title to stdout.
+            # get_chat_name v1 supports -o, but its -o attempt can fail when the
+            # requested Windows OCR language pack is unavailable. Running the
+            # program with no arguments works for both variants: v1 uses the
+            # system OCR language and prints to stdout, while v2 keeps printing
+            # its title to stdout.
             if result is not None:
-                code, stdout, stderr = result
-                if code != 0 or not raw.strip():
-                    # Some Windows systems lack the Chinese OCR language pack;
-                    # retry with the system default language.
-                    result = await self._run(path, ["-o", str(temp_path)])
-                    raw = _read_text_file(temp_path)
-                    if result is not None and result[0] != 0 and not raw.strip():
-                        self.logger.warning(
-                            "get_chat_name failed (exit %s): %s",
-                            result[0],
-                            (result[2] or result[1]).strip()[:500],
-                        )
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                result = await self._run(path, [])
+                raw = _pick_windows_chat_name(result, temp_path)
+                if raw:
+                    return raw
+
+            if result is not None and result[0] != 0:
+                self.logger.warning(
+                    "get_chat_name failed (exit %s): %s",
+                    result[0],
+                    (result[2] or result[1]).strip()[:500],
+                )
         finally:
             try:
                 temp_path.unlink(missing_ok=True)
@@ -316,6 +383,22 @@ class HelperRunner:
             if detail:
                 details.append(detail)
         return True, "\n".join(details)[:500]
+
+
+def _pick_windows_chat_name(
+    result: tuple[int, str, str] | None, temp_path: Path
+) -> str:
+    """Read either the v1 output file or the v2 stdout output."""
+
+    if result is None:
+        return ""
+    code, stdout, _stderr = result
+    if code != 0:
+        return ""
+    file_text = _read_text_file(temp_path)
+    if file_text.strip():
+        return file_text
+    return stdout
 
 
 def _read_text_file(path: Path) -> str:

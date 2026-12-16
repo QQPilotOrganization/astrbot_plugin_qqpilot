@@ -8,7 +8,7 @@
         "type": "string",
         "description": "QQPilot 程序目录",
         "default": "",
-        "hint": "例如 Windows: ...\\QQPilot\\data（里面有 config.ini、get_chat_name.exe、UploadFiles.exe）；Linux: .../QQPilotLinux-Next（里面有 scripts/get_chat_name.sh、scripts/UploadFiles.sh）。留空表示不使用辅助程序。"
+        "hint": "例如 Windows: ...\\QQPilot\\data（里面有 config.ini、get_chat_name.exe 或 get_chat_name2.exe、UploadFiles.exe）；Linux: .../QQPilotLinux-Next（里面有 scripts/get_chat_name.sh、scripts/UploadFiles.sh）。留空表示不使用辅助程序。"
       },
       "use_get_chat_name": {
         "type": "bool",

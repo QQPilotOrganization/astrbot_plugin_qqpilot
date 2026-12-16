@@ -40,19 +40,22 @@ GET http://127.0.0.1:7749/health
 
 | 平台 | 建议设置的目录 | 目录内应有 |
 |---|---|---|
-| Windows QQPilot | QQPilot 的 `data` 目录（与 `config.ini` 同级） | `get_chat_name.exe`、`UploadFiles.exe` |
+| Windows QQPilot | QQPilot 的 `data` 目录（与 `config.ini` 同级） | `get_chat_name.exe` 或 `get_chat_name2.exe`、`UploadFiles.exe` |
 | QQPilotLinux-Next | 仓库根目录 | `scripts/get_chat_name.sh`、`scripts/UploadFiles.sh` |
 
 程序按以下顺序查找：配置目录本身 → 配置目录的 `data` 子目录 → 配置目录的 `scripts` 子目录。留空或目录里没有对应程序时，插件不会报错，而是自动回退。
 
-如果使用的是 Windows 的 `get_chat_name2` DLC，请按 QQPilot 文档把程序改名为 `get_chat_name.exe`；`UploadFiles.exe` 与 `config.ini` 一起放在 QQPilot 的 `data` 目录中。
+Windows 的 `get_chat_name2.exe` 可以直接保留原名放在 `data` 目录中，也可以按 QQPilot 文档改名为 `get_chat_name.exe`；`UploadFiles.exe` 与 `config.ini` 一起放在该目录中。
 
 ### get_chat_name：读取当前聊天名称
 
 启用「用 get_chat_name 读取当前聊天名称」且找到程序时，插件会在处理 QQPilot 请求时调用它：
 
-- Windows：优先 `get_chat_name.exe -l zh-Hans-CN -o <临时文件>`；失败或没有结果时改用系统默认 OCR 语言重试
-- Linux-Next：调用 `scripts/get_chat_name.sh --json`，读取 JSON 中的 `name`
+- **Windows get_chat_name v1**（Windows OCR，支持 `-l` / `-o`）：先执行 `get_chat_name.exe -l zh-Hans-CN -o <临时文件>`，读取输出文件；语言包不可用或没有结果时，再不带参数执行一次（使用系统默认 OCR 语言并从 stdout 读取）
+- **Windows get_chat_name v2**（`get_chat_name2`，只支持 `-h`，不支持 `-o`）：结果只打印到 stdout；插件会先调用 `-h`，根据帮助文本区分 v1 / v2，再选择正确调用方式（v2 直接无参数执行并读取 stdout），不需要改名成 v1 或做额外配置
+- **QQPilotLinux-Next**：调用 `scripts/get_chat_name.sh --json`，优先读取 JSON 中的 `name`，没有 JSON 时读取最后一行文本
+
+插件会缓存识别出的程序类型以便后续请求直接调用，并拒绝 OCR 程序打印的“不存在配置文件，自动生成”等提示文本，避免把它误当成聊天名称。
 
 得到的名称会作为会话归类依据：
 
