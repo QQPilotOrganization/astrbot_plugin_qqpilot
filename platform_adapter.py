@@ -21,9 +21,13 @@ from .protocol import PLATFORM
 ADAPTER_DESCRIPTION = "QQPilot / QQPilotLinux-Next 连接适配器。由插件设置中的 HTTP 服务接收 QQPilot 请求。"
 
 
+# AstrBot's WebUI builds the platform picker from default_config_tmpl, so this
+# template must be truthy even though the adapter needs no extra fields. An
+# empty/default None template makes the adapter invisible in「消息平台」.
 @register_platform_adapter(
     PLATFORM,
     ADAPTER_DESCRIPTION,
+    default_config_tmpl={"id": PLATFORM},
     adapter_display_name="QQPilot",
     logo_path="logo.png",
     support_streaming_message=False,

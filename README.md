@@ -140,6 +140,7 @@ GET http://127.0.0.1:7749/health
 
 | 现象 | 处理 |
 |---|---|
+| 「消息平台」里看不到 QQPilot | 确认插件已加载且目录中有最新的 `platform_adapter.py`；重载插件后刷新 WebUI。平台选择器依赖适配器的 `default_config_tmpl`，旧版本缺少它时不会显示 |
 | 启动日志提示端口占用 | 修改 `server.port`，并同步修改 QQPilot 的服务器地址 |
 | 请求返回 503「未找到已启用的 QQPilot 平台适配器」 | 在 AstrBot「消息平台」里添加并启用 **QQPilot** 平台实例 |
 | `/health` 中 `helpers.get_chat_name.available` 为 `false` | 检查 `qqpilot_dir` 是否指向正确目录，以及程序文件名是否正确 |
