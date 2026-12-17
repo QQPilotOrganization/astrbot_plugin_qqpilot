@@ -1,0 +1,3 @@
+[submodule "CompressSelectFilesToZip"]
+	path = CompressSelectFilesToZip
+	url = https://github.com/QQPilotOrganization/CompressSelectFilesToZip
