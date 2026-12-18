@@ -17,7 +17,7 @@ QQPilot 把当前聊天窗口发给 OpenAI 兼容接口；本插件解析这些�
 1. 把本目录放到 `AstrBot/data/plugins/astrbot_plugin_qqpilot/`。
 或者![alt text](image.png)
 选择`astrbot_plugin_qqpilot.zip`
-    >需要使用`ToZip.exe`生成.
+    >需要运行仓库根目录的`astrbot_plugin_qqpilot.exe`生成.
 2. 重新加载 AstrBot 或插件。插件加载后，在 AstrBot WebUI 的 **消息平台** 中应能选择 **QQPilot**。
 3. **重要**：在 WebUI 的「消息平台」里添加一个 **QQPilot** 平台实例并启用。它不连接外部服务，只负责给插件提供 AstrBot 消息事件队列；HTTP 服务由插件本体启动。
 4. 在 AstrBot 的插件设置中打开「QQPilot 接入」，配置 HTTP 监听地址和端口（默认 `127.0.0.1:7749`）。
@@ -188,6 +188,12 @@ python -m unittest discover -s tests -v
 ```
 
 测试覆盖聊天记录解析、图片归属、响应附件结构、聊天名称优先归类、历史归类回退、全局去重与辅助程序查找。
+
+## 打包
+
+- `astrbot_plugin_qqpilot.SCX` 是 Self-Compression-Executable（SCX）的打包清单。
+- `astrbot_plugin_qqpilot.exe` 是用 SCX 生成的自动压缩程序，保留在仓库根目录；运行它会在当前目录生成 `astrbot_plugin_qqpilot.zip`。
+- 更新插件文件后重新运行 `astrbot_plugin_qqpilot.exe` 即可；修改清单后使用 `Self-Compression-Executable/SCX.exe astrbot_plugin_qqpilot.SCX` 重新生成 exe。
 
 ## 致谢
 

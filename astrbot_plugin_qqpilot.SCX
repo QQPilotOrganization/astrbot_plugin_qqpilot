@@ -1,0 +1,14 @@
+target:astrbot_plugin_qqpilot.zip
+_conf_schema.json|_conf_schema.json
+conversation_store.py|conversation_store.py
+helpers.py|helpers.py
+image.png|image.png
+LICENSE|LICENSE
+logo.png|logo.png
+main.py|main.py
+metadata.yaml|metadata.yaml
+platform_adapter.py|platform_adapter.py
+platform_event.py|platform_event.py
+plugin.md|plugin.md
+protocol.py|protocol.py
+README.md|README.md

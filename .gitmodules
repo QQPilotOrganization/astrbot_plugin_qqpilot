@@ -1,3 +1,3 @@
-[submodule "CompressSelectFilesToZip"]
-	path = CompressSelectFilesToZip
-	url = https://github.com/QQPilotOrganization/CompressSelectFilesToZip
+[submodule "Self-Compression-Executable"]
+	path = Self-Compression-Executable
+	url = https://github.com/QQPilotOrganization/Self-Compression-Executable
