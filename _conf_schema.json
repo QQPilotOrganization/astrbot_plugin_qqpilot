@@ -1,4 +1,17 @@
 {
+  "connection": {
+    "type": "object",
+    "description": "接入方式",
+    "items": {
+      "mode": {
+        "type": "string",
+        "description": "模式",
+        "default": "http",
+        "options": ["http", "websocket"],
+        "hint": "http：插件启动 HTTP 服务，QQPilot 按 OpenAI 兼容接口主动请求（原有方式）。websocket：插件作为客户端连接 QQPilot 的 WebSocket 服务；需要先把 QQPilot 的「服务器」设为 WebSocket，之后由 QQPilot 主动推送消息。"
+      }
+    }
+  },
   "qqpilot": {
     "type": "object",
     "description": "QQPilot 辅助程序",
@@ -58,6 +71,31 @@
         "description": "请求体上限（MB）",
         "default": 32,
         "hint": "QQPilot 的图片以 base64 放在请求中，太小会导致带图请求被拒绝。"
+      }
+    }
+  },
+  "websocket": {
+    "type": "object",
+    "description": "WebSocket 模式",
+    "hint": "仅在 connection.mode 为 websocket 时生效。此时 QQPilot 是 WebSocket 服务端，插件作为客户端连接它。",
+    "items": {
+      "url": {
+        "type": "string",
+        "description": "QQPilot WebSocket 地址",
+        "default": "ws://127.0.0.1:8765",
+        "hint": "端口对应 QQPilot config.ini 里的 websocket_port（默认 8765）。QQPilot 与 AstrBot 不在同一台机器时填写它的局域网地址。"
+      },
+      "reconnect_sec": {
+        "type": "int",
+        "description": "重连间隔（秒）",
+        "default": 5,
+        "hint": "QQPilot 尚未启动或连接断开后，等待多久重连。"
+      },
+      "request_timeout_sec": {
+        "type": "float",
+        "description": "发送回复超时（秒）",
+        "default": 60,
+        "hint": "发送 SendMessage 后等待 QQPilot 回复 ok:true 的最长时间。"
       }
     }
   },

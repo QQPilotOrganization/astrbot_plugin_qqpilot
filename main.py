@@ -1,13 +1,19 @@
-"""AstrBot plugin exposing an OpenAI-compatible endpoint for QQPilot.
+"""AstrBot plugin connecting QQPilot to AstrBot.
 
-QQPilot and QQPilotLinux-Next send their visible chat history as a
-``/v1/chat/completions`` request. This plugin turns each request's new chat
-entries into an AstrBot message event, waits for AstrBot's reply, and returns
-it in the ChatCompletion response.
+QQPilot and QQPilotLinux-Next have two integration modes and this plugin
+supports both:
+
+* HTTP mode: QQPilot posts its visible chat history as a
+  ``/v1/chat/completions`` request to the server of this plugin. The new
+  chat entries become an AstrBot message event and AstrBot's reply is returned
+  in the ChatCompletion response.
+* WebSocket mode: QQPilot is the server and pushes its chat entries to this
+  plugin, which sends AstrBot's reply back with the ``SendMessage`` operation.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 from pathlib import Path
@@ -24,7 +30,6 @@ from .helpers import HelperRunner
 from .platform_event import (
     QQPilotMessageEvent,
     ReplyCollector,
-    ReplyPiece,
     build_astrbot_message,
 )
 from .protocol import (
@@ -34,12 +39,15 @@ from .protocol import (
     build_completion,
     build_empty_completion,
     build_stream_chunks,
+    build_ws_messages,
     encode_sse,
     parse_chat_request,
+    parse_new_message,
 )
+from .websocket_client import QQPilotWebSocketClient
 
 PLUGIN_NAME = "astrbot_plugin_qqpilot"
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.1.0"
 
 _CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -50,7 +58,7 @@ _CORS_HEADERS = {
 
 
 class QQPilotPlugin(Star):
-    """QQPilot adapter plugin and HTTP server lifecycle owner."""
+    """QQPilot adapter plugin, HTTP server and WebSocket client owner."""
 
     def __init__(self, context: Context, config: Optional[AstrBotConfig] = None):
         super().__init__(context, config)
@@ -63,6 +71,9 @@ class QQPilotPlugin(Star):
         self._collectors: set[ReplyCollector] = set()
         self._active_conversations: set[str] = set()
         self._started = False
+        self._ws_client: Optional[QQPilotWebSocketClient] = None
+        self._ws_queues: dict[str, asyncio.Queue] = {}
+        self._ws_tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------ config
 
@@ -85,6 +96,13 @@ class QQPilotPlugin(Star):
     @property
     def _chat_name_enabled(self) -> bool:
         return bool(self._get("qqpilot", "use_get_chat_name", True))
+
+    @property
+    def _mode(self) -> str:
+        """Return the configured integration mode."""
+
+        value = str(self._get("connection", "mode", "http") or "").strip().lower()
+        return "websocket" if value in ("websocket", "ws") else "http"
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -142,6 +160,9 @@ class QQPilotPlugin(Star):
 
         await self._start_http_server()
 
+        if self._mode == "websocket":
+            await self._start_websocket_client()
+
     async def terminate(self) -> None:
         """Close waiting requests, stop the HTTP server, and clear storage."""
 
@@ -149,6 +170,17 @@ class QQPilotPlugin(Star):
             collector.close()
         self._collectors.clear()
         self._active_conversations.clear()
+
+        client = self._ws_client
+        self._ws_client = None
+        if client is not None:
+            await client.stop()
+        for task in list(self._ws_tasks):
+            task.cancel()
+        if self._ws_tasks:
+            await asyncio.gather(*self._ws_tasks, return_exceptions=True)
+        self._ws_tasks.clear()
+        self._ws_queues.clear()
 
         runner = self._app_runner
         self._app_runner = None
@@ -443,19 +475,14 @@ class QQPilotPlugin(Star):
                 )
             return build_empty_completion(parsed.model)
 
-        return self._build_reply(parsed.model, pieces)
+        return self._build_reply(parsed.model, collector.parts())
 
-    def _build_reply(self, model: str, pieces: list[ReplyPiece]) -> dict[str, Any]:
-        texts: list[str] = []
-        images: list[str] = []
-        audios: list[str] = []
-        files: list[str] = []
-        for piece in pieces:
-            if piece.text:
-                texts.append(piece.text)
-            images.extend(piece.images)
-            audios.extend(piece.audios)
-            files.extend(piece.files)
+    def _build_reply(
+        self,
+        model: str,
+        parts: tuple[list[str], list[str], list[str], list[str]],
+    ) -> dict[str, Any]:
+        texts, images, audios, files = parts
 
         text = REPLY_SEPARATOR.join(texts)
         logger.info(
@@ -471,6 +498,161 @@ class QQPilotPlugin(Star):
             images=images,
             audios=audios,
             files=files,
+        )
+
+    # ------------------------------------------------------------------ websocket
+
+    async def _start_websocket_client(self) -> None:
+        """Connect to QQPilot's WebSocket server in the background."""
+
+        url = str(self._get("websocket", "url", "ws://127.0.0.1:8765") or "").strip()
+        if not url:
+            logger.error(
+                "WebSocket mode needs websocket.url, the client was not started"
+            )
+            return
+        client = QQPilotWebSocketClient(
+            url,
+            on_new_message=self._enqueue_ws_push,
+            logger=logger,
+            reconnect_sec=float(self._get("websocket", "reconnect_sec", 5)),
+            request_timeout_sec=float(
+                self._get("websocket", "request_timeout_sec", 60)
+            ),
+        )
+        self._ws_client = client
+        await client.start()
+        logger.info("QQPilot WebSocket mode is active, connecting to %s", url)
+
+    def _enqueue_ws_push(self, payload: dict[str, Any]) -> None:
+        """Queue one ``NewMessage`` push for the chat it belongs to.
+
+        One worker per chat keeps the replies of a chat in order while
+        different chats are still handled at the same time.
+        """
+
+        chat_name = str(payload.get("chatName") or "").strip()
+        queue = self._ws_queues.get(chat_name)
+        if queue is None:
+            queue = asyncio.Queue()
+            self._ws_queues[chat_name] = queue
+            task = asyncio.create_task(self._ws_chat_worker(chat_name, queue))
+            self._ws_tasks.add(task)
+            task.add_done_callback(self._ws_tasks.discard)
+        queue.put_nowait(payload)
+
+    async def _ws_chat_worker(self, chat_name: str, queue: asyncio.Queue) -> None:
+        """Handle the queued pushes of one chat one after another."""
+
+        while True:
+            payload = await queue.get()
+            try:
+                await self._handle_ws_push(payload)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    "Failed to handle a QQPilot WebSocket push for %s", chat_name
+                )
+
+    async def _handle_ws_push(self, payload: dict[str, Any]) -> None:
+        """Turn one QQPilot push into an AstrBot reply and send it back."""
+
+        push = parse_new_message(payload)
+        if not push.messages:
+            return
+
+        # QQPilot reports our own replies as well, answering them would start
+        # a loop.
+        incoming = [message for message in push.messages if not message.own_by_self]
+        if not incoming:
+            return
+
+        store = self._store
+        if store is None or self._helpers is None:
+            return
+
+        fingerprints = [message.fingerprint for message in incoming]
+        known = store.known_fingerprints_global(fingerprints)
+        new_messages = [
+            message for message in incoming if message.fingerprint not in known
+        ]
+        if not new_messages:
+            return
+
+        platform = self._find_platform()
+        if platform is None:
+            logger.error(
+                "No enabled QQPilot platform adapter was found, the WebSocket "
+                "push is ignored"
+            )
+            return
+
+        conversation = store.resolve(new_messages, chat_name=push.chat_name)
+        logger.info(
+            "QQPilot WebSocket push: chat=%s messages=%s",
+            push.chat_name or conversation.title,
+            len(new_messages),
+        )
+
+        collector = ReplyCollector()
+        self._collectors.add(collector)
+        try:
+            message = build_astrbot_message(conversation, new_messages)
+            event = QQPilotMessageEvent(
+                message_str=message.message_str,
+                message_obj=message,
+                platform_meta=platform.meta(),
+                session_id=conversation.conversation_id,
+                collector=collector,
+                helper_runner=self._helpers,
+                # QQPilot leaves the conversation after reading it, so the
+                # UploadFiles helper would send into the wrong chat. Files go
+                # through the SendMessage reply instead.
+                upload_files_enabled=False,
+                logger=logger,
+            )
+            event.is_wake = True
+            event.is_at_or_wake_command = True
+
+            platform.commit_event(event)
+            store.record_messages(conversation.conversation_id, new_messages)
+
+            await collector.wait(
+                float(self._get("reply", "total_timeout_sec", 120.0)),
+                float(self._get("reply", "idle_timeout_sec", 15.0)),
+            )
+        finally:
+            self._collectors.discard(collector)
+            collector.close()
+
+        texts, images, audios, files = collector.parts()
+        messages = build_ws_messages(texts, images, audios, files)
+        if not messages:
+            return
+        await self._send_ws_reply(push.chat_name, messages)
+
+    async def _send_ws_reply(
+        self, identifier: str, messages: list[dict[str, Any]]
+    ) -> None:
+        """Send the AstrBot reply back to QQPilot."""
+
+        client = self._ws_client
+        if client is None:
+            logger.warning("The QQPilot WebSocket client is not running")
+            return
+        if not identifier:
+            logger.warning("The QQPilot push carried no chat name, reply skipped")
+            return
+        try:
+            await client.send_message(identifier, messages)
+        except Exception as exc:
+            logger.error("Failed to send the reply over the QQPilot WebSocket: %s", exc)
+            return
+        logger.info(
+            "QQPilot WebSocket reply sent: chat=%s messages=%s",
+            identifier,
+            len(messages),
         )
 
     # ------------------------------------------------------------------ health
@@ -490,9 +672,11 @@ class QQPilotPlugin(Star):
             "status": "ok" if self._started and self._store is not None else "not_ready",
             "plugin": PLUGIN_NAME,
             "version": PLUGIN_VERSION,
+            "mode": self._mode,
             "listen": {"host": self._bound_host, "port": self._bound_port},
             "platform": platform_info,
             "active_requests": len(self._collectors),
             "store": self._store.stats() if self._store is not None else {},
             "helpers": self._helpers.describe() if self._helpers is not None else {},
+            "websocket": self._ws_client.status if self._ws_client is not None else {},
         }

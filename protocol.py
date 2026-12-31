@@ -1,14 +1,20 @@
-"""Pure data handling for the QQPilot ChatCompletion protocol.
+"""Pure data handling for the QQPilot wire protocols.
 
-QQPilot sends the visible chat window to the configured OpenAI-compatible
-endpoint. Each chat line is encoded as ``[time] ... [username] ... [content]``
-text, and images are attached as OpenAI ``image_url`` content parts.
+QQPilot has two integration modes:
+
+* HTTP mode posts the visible chat window to the configured OpenAI-compatible
+  endpoint. Each chat line is encoded as ``[time] ... [username] ... [content]``
+  text, and images are attached as OpenAI ``image_url`` content parts.
+* WebSocket mode makes QQPilot the server. It pushes ``NewMessage`` frames
+  that carry structured chat entries and accepts ``SendMessage`` requests.
 
 This module has no AstrBot dependency so it can be unit tested directly.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import re
@@ -67,6 +73,7 @@ class InboundMessage:
     images: list[str] = field(default_factory=list)
     fingerprint: str = ""
     user_id: str = ""
+    own_by_self: bool = False
 
     @property
     def display_username(self) -> str:
@@ -305,6 +312,165 @@ def parse_chat_request(
         stream=bool(body.get("stream", False)),
         messages=messages,
     )
+
+
+@dataclass
+class NewMessagePush:
+    """One ``NewMessage`` push received from QQPilot's WebSocket server."""
+
+    chat_name: str
+    messages: list[InboundMessage]
+
+
+def _string_list(payload: dict[str, Any], key: str) -> list[str]:
+    """Read one list of strings from a WebSocket payload."""
+
+    value = payload.get(key)
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str) and item.strip()]
+
+
+def _sniff_image_mime(prefix: bytes) -> str:
+    """Guess the MIME type of an image from its first bytes."""
+
+    if prefix.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if prefix.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if prefix.startswith(b"GIF8"):
+        return "image/gif"
+    if prefix.startswith(b"RIFF") and prefix[8:12] == b"WEBP":
+        return "image/webp"
+    if prefix.startswith(b"BM"):
+        return "image/bmp"
+    return "image/png"
+
+
+def base64_to_data_url(data: str) -> str:
+    """Turn one base64 image into a data URL that AstrBot can consume.
+
+    QQPilot sends images as bare base64 in WebSocket mode. A data URL also
+    carries the MIME type, which is recovered from the magic bytes.
+
+    Args:
+        data: The image as base64 or already as a data URL.
+
+    Returns:
+        The data URL, or an empty string when the input is unusable.
+    """
+
+    text = (data or "").strip()
+    if not text:
+        return ""
+    if text.startswith("data:"):
+        return text
+
+    cleaned = "".join(text.split())
+    head = cleaned[:16]
+    try:
+        prefix = base64.b64decode(head + "=" * (-len(head) % 4))
+    except (binascii.Error, ValueError):
+        return ""
+    return f"data:{_sniff_image_mime(prefix)};base64,{cleaned}"
+
+
+def parse_new_message(payload: dict[str, Any]) -> NewMessagePush:
+    """Parse one ``NewMessage`` push from QQPilot's WebSocket server.
+
+    QQPilot does not deduplicate, the same chat entry can show up in several
+    consecutive pushes. The fingerprint of every entry stays stable so the
+    caller can suppress the repeats.
+
+    Args:
+        payload: The decoded frame.
+
+    Returns:
+        The chat name and the parsed chat entries.
+
+    Raises:
+        RequestError: The frame is not a JSON object.
+    """
+
+    if not isinstance(payload, dict):
+        raise RequestError(400, "WebSocket 推送必须是 JSON 对象")
+
+    chat_name = str(payload.get("chatName") or "").strip()
+    raw_messages = payload.get("messages")
+    if not isinstance(raw_messages, list):
+        raw_messages = []
+
+    messages: list[InboundMessage] = []
+    seen: set[str] = set()
+    for raw in raw_messages:
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("name") or "").strip()
+        real_name = str(raw.get("realName") or "").strip()
+        username = name or real_name
+        if not username:
+            continue
+        content = str(raw.get("content") or "")
+        timestamp_text = str(raw.get("time") or "").strip()
+        images: list[str] = []
+        for item in _string_list(raw, "image") + _string_list(raw, "images"):
+            url = base64_to_data_url(item)
+            if url:
+                images.append(url)
+
+        fingerprint = message_fingerprint(timestamp_text, username, content, images)
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        messages.append(
+            InboundMessage(
+                timestamp_text=timestamp_text,
+                username=username,
+                content=content,
+                timestamp_seconds=parse_timestamp(timestamp_text),
+                images=images,
+                fingerprint=fingerprint,
+                user_id=stable_user_id(real_name or username),
+                own_by_self=bool(raw.get("ownByMySelf")),
+            )
+        )
+
+    return NewMessagePush(chat_name=chat_name, messages=messages)
+
+
+def build_ws_messages(
+    texts: Sequence[str],
+    images: Sequence[str] = (),
+    audios: Sequence[str] = (),
+    files: Sequence[str] = (),
+) -> list[dict[str, Any]]:
+    """Build the ``messages`` array of a WebSocket ``SendMessage`` request.
+
+    Every text piece becomes its own message so QQPilot sends them one by
+    one, and the attachments travel with the first message.
+
+    Args:
+        texts: The text pieces of the reply.
+        images: The image attachments as data URLs.
+        audios: The audio attachments as data URLs.
+        files: The file attachments as data URLs.
+
+    Returns:
+        The messages of the request, empty when there is nothing to send.
+    """
+
+    messages: list[dict[str, Any]] = [{"content": text} for text in texts if text]
+    if not messages:
+        if not (images or audios or files):
+            return []
+        messages.append({"content": ""})
+    if images:
+        messages[0]["image"] = list(images)
+    if audios:
+        messages[0]["audios"] = list(audios)
+    if files:
+        messages[0]["files"] = list(files)
+    return messages
 
 
 def _attachment_list(kind: str, urls: Sequence[str]) -> list[dict[str, Any]]:

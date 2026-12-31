@@ -1,7 +1,7 @@
 name: astrbot_plugin_qqpilot
 author: QQPilotOrganization
-version: "v1.0.0"
-desc: 把 QQPilot / QQPilotLinux-Next 接入 AstrBot。提供 OpenAI 兼容的 ChatCompletion 接口，支持文本、图片、音频、文件、会话归类与消息去重。
+version: "v1.1.0"
+desc: 把 QQPilot / QQPilotLinux-Next 接入 AstrBot。提供 OpenAI 兼容的 ChatCompletion 接口与 QQPilot 的 WebSocket 模式，支持文本、图片、音频、文件、会话归类与消息去重。
 short_desc: QQPilot / QQPilotLinux-Next 与 AstrBot 的连接插件
 display_name: QQPilot 接入
 repo: https://github.com/QQPilotOrganization/astrbot_plugin_qqpilot
@@ -10,5 +10,6 @@ tags:
   - qqpilot
   - openai
   - chat-completion
+  - websocket
   - bridge
 astrbot_version: ">=4.30.0"

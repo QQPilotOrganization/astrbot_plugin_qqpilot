@@ -99,6 +99,25 @@ class ReplyCollector:
 
         return list(self._pieces)
 
+    def parts(self) -> tuple[list[str], list[str], list[str], list[str]]:
+        """Split the collected replies into texts and attachment URLs.
+
+        Returns:
+            The text pieces, the image URLs, the audio URLs and the file URLs.
+        """
+
+        texts: list[str] = []
+        images: list[str] = []
+        audios: list[str] = []
+        files: list[str] = []
+        for piece in self._pieces:
+            if piece.text:
+                texts.append(piece.text)
+            images.extend(piece.images)
+            audios.extend(piece.audios)
+            files.extend(piece.files)
+        return texts, images, audios, files
+
     @property
     def closed(self) -> bool:
         """Whether the collector no longer accepts replies."""

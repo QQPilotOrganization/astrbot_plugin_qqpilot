@@ -304,5 +304,89 @@ class WindowsChatNameTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(helpers.normalize_chat_name("不存在配置文件，自动生成。"), "")
 
 
+class WebSocketProtocolTests(unittest.TestCase):
+    PNG_BASE64 = "iVBORw0KGgo="
+
+    def _push(self):
+        return {
+            "operation": "NewMessage",
+            "chatName": "测试群 (53)",
+            "messages": [
+                {
+                    "time": "2026-07-12T10:54:54.1300132+08:00",
+                    "name": "Alice",
+                    "realName": "alice",
+                    "content": "你好",
+                    "ownByMySelf": False,
+                    "image": [self.PNG_BASE64],
+                },
+                {
+                    "time": "2026-07-12T10:55:00+08:00",
+                    "name": "我",
+                    "realName": "me",
+                    "content": "自己发的",
+                    "ownByMySelf": True,
+                },
+            ],
+        }
+
+    def test_parses_new_message_push(self):
+        push = protocol.parse_new_message(self._push())
+        self.assertEqual(push.chat_name, "测试群 (53)")
+        self.assertEqual(len(push.messages), 2)
+
+        first = push.messages[0]
+        self.assertEqual(first.username, "Alice")
+        self.assertEqual(first.user_id, protocol.stable_user_id("alice"))
+        self.assertEqual(first.content, "你好")
+        self.assertFalse(first.own_by_self)
+        self.assertEqual(first.images, [f"data:image/png;base64,{self.PNG_BASE64}"])
+
+        self.assertTrue(push.messages[1].own_by_self)
+
+    def test_repeated_pushes_keep_stable_fingerprints(self):
+        first = protocol.parse_new_message(self._push())
+        second = protocol.parse_new_message(self._push())
+        self.assertEqual(
+            [message.fingerprint for message in first.messages],
+            [message.fingerprint for message in second.messages],
+        )
+
+    def test_store_suppresses_a_repeated_push(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = conversation_store.ConversationStore(
+                Path(directory) / "qqpilot.sqlite3"
+            )
+            store.initialize()
+            message = protocol.parse_new_message(self._push()).messages[0]
+            conversation = store.resolve([message], chat_name="测试群 (53)")
+            store.record_messages(conversation.conversation_id, [message])
+
+            again = protocol.parse_new_message(self._push()).messages[0]
+            self.assertIn(
+                again.fingerprint,
+                store.known_fingerprints_global([again.fingerprint]),
+            )
+
+    def test_build_ws_messages_splits_text_and_attaches_media(self):
+        messages = protocol.build_ws_messages(
+            ["你好", "再见"],
+            ["data:image/png;base64,AAAA"],
+            ["data:audio/wav;base64,BBBB"],
+            ["data:application/pdf;base64,CCCC"],
+        )
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(messages[0]["content"], "你好")
+        self.assertEqual(messages[1]["content"], "再见")
+        self.assertEqual(messages[0]["image"], ["data:image/png;base64,AAAA"])
+        self.assertEqual(messages[0]["audios"], ["data:audio/wav;base64,BBBB"])
+        self.assertEqual(messages[0]["files"], ["data:application/pdf;base64,CCCC"])
+
+        self.assertEqual(protocol.build_ws_messages([], [], [], []), [])
+        only_image = protocol.build_ws_messages([], ["data:image/png;base64,AAAA"])
+        self.assertEqual(only_image[0]["content"], "")
+        self.assertEqual(only_image[0]["image"], ["data:image/png;base64,AAAA"])
+
+
 if __name__ == "__main__":
     unittest.main()

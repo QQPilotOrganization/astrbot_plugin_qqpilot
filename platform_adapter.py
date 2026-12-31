@@ -18,7 +18,7 @@ from astrbot.api.platform import (
 
 from .protocol import PLATFORM
 
-ADAPTER_DESCRIPTION = "QQPilot / QQPilotLinux-Next 连接适配器。由插件设置中的 HTTP 服务接收 QQPilot 请求。"
+ADAPTER_DESCRIPTION = "QQPilot / QQPilotLinux-Next 连接适配器。由插件设置中的 HTTP 服务或 WebSocket 客户端接收 QQPilot 请求。"
 
 
 # AstrBot's WebUI builds the platform picker from default_config_tmpl, so this

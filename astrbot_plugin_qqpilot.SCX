@@ -12,3 +12,4 @@ platform_event.py|platform_event.py
 plugin.md|plugin.md
 protocol.py|protocol.py
 README.md|README.md
+websocket_client.py|websocket_client.py

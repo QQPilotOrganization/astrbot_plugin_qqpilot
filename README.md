@@ -2,9 +2,15 @@
 
 把 **QQPilot**（Windows）或 **QQPilotLinux-Next** 接入 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 的平台适配器插件。
 
-QQPilot 把当前聊天窗口发给 OpenAI 兼容接口；本插件解析这些聊天记录，转换成 AstrBot 消息事件，再把 AstrBot 的回复（文本、图片、音频、文件）还原成 ChatCompletion 响应返回给 QQPilot。
+QQPilot 有两种接入方式，本插件都支持：
+
+- **HTTP 模式**（默认）：插件启动一个 OpenAI 兼容的 HTTP 服务，QQPilot 主动把当前聊天窗口发过来。
+- **WebSocket 模式**：QQPilot 自己启动 WebSocket 服务，插件作为客户端连上去，由 QQPilot 主动推送消息，插件再把回复发回去。
+
+两种模式都把聊天记录转换成 AstrBot 消息事件，再把 AstrBot 的回复（文本、图片、音频、文件）还原成 QQPilot 能送达的形式。
 
 - 支持 QQPilot 的 `/v1/chat/completions`（`stream` 为 `false` 时返回 JSON，为 `true` 时返回 SSE）
+- 支持 QQPilot 的 WebSocket 模式（`NewMessage` 推送与 `SendMessage` 回发）
 - 支持 AstrBot 的人格、模型、插件与工具链路
 - 按聊天记录指纹去重，QQPilot 每次携带完整上下文也不会重复触发回复
 - 可选调用 QQPilot 的两个辅助程序：`get_chat_name` 与 `UploadFiles`
@@ -36,6 +42,22 @@ GET http://127.0.0.1:7749/health
 ```
 
 `platform.available` 应为 `true`；否则说明 QQPilot 平台实例还没有添加或启用。
+
+### WebSocket 模式
+
+QQPilot 1.5.21+ 与 QQPilotLinux-Next 都支持 WebSocket 模式，这时 **QQPilot 是服务端**，插件作为客户端连上去。
+
+1. 在 QQPilot 的「模型与接口」页把「服务器」选为 **WebSocket**（等价于 `config.ini` 里的 `server_url = websocket`），并**启用「无障碍树」**，否则 QQPilot 会报错退出。
+2. 在插件设置里把「模式」改为 `websocket`，确认 `websocket.url` 指向 QQPilot 的监听地址（默认 `ws://127.0.0.1:8765`，对应 `config.ini` 的 `websocket_port`）。
+3. 重新加载插件。日志出现 `Connected to the QQPilot WebSocket` 即表示连上；`/health` 的 `websocket.connected` 为 `true`。
+
+WebSocket 模式下的行为：
+
+- QQPilot 会扫描未读会话，读取到消息后主动推送 `NewMessage`；插件把它转换成 AstrBot 消息事件，再把回复通过 `SendMessage` 发回该会话。
+- 聊天名称由 QQPilot 直接给出，因此 **不再需要 `get_chat_name`** 做 OCR 归类，群聊会话 ID 也更稳定。
+- QQPilot 不做去重，同一条消息可能连续推送多次，插件按消息指纹去重，只会触发一次回复。
+- QQPilot 也会把它自己发出的消息推回来（`ownByMySelf`），插件会跳过它们，避免自问自答。
+- WebSocket 模式下 **不使用 `UploadFiles` 辅助程序**：QQPilot 读完消息后会退出会话，辅助程序会把文件发到错误的会话。文件改为随 `SendMessage` 一起发送。
 
 ## QQPilot 程序目录（辅助程序，可选）
 
@@ -90,6 +112,10 @@ Windows 的 `get_chat_name2.exe` 可以直接保留原名放在 `data` 目录中
 | `qqpilot.use_get_chat_name` | `true` | 启用 OCR 聊天名称；找不到程序时自动回退 |
 | `qqpilot.use_upload_files` | `true` | 启用文件上传程序；找不到或失败时自动回退 |
 | `qqpilot.helper_timeout_sec` | `90` | 单个辅助程序调用超时 |
+| `connection.mode` | `http` | 接入模式：`http` 或 `websocket` |
+| `websocket.url` | `ws://127.0.0.1:8765` | QQPilot 的 WebSocket 地址（仅 websocket 模式） |
+| `websocket.reconnect_sec` | `5` | 断线后的重连间隔 |
+| `websocket.request_timeout_sec` | `60` | 等待 QQPilot 回复 `ok:true` 的超时 |
 | `server.host` | `127.0.0.1` | HTTP 监听地址 |
 | `server.port` | `7749` | HTTP 监听端口 |
 | `server.auth_token` | 空 | Bearer 访问令牌（可选） |
@@ -112,6 +138,14 @@ Windows 的 `get_chat_name2.exe` 可以直接保留原名放在 `data` 目录中
 4. 过滤掉已经处理过的消息；把本次请求中尚未处理的新消息合并成**一个** AstrBot 消息事件，只触发一次回复，避免 QQ 窗口里一次出现很多旧消息时逐条刷屏。
 5. AstrBot 的完整消息管线处理该事件（唤醒、人格、LLM、工具、插件等）。
 6. 插件收集 AstrBot 通过 `event.send()` 发出的回复，拼成 ChatCompletion 返回。多段文本用 `[[NEXT]]` 连接，QQPilot 会按它分条发送。
+
+WebSocket 模式的流程：
+
+1. 插件作为客户端连接 QQPilot 的 WebSocket 服务（默认 `ws://127.0.0.1:8765`），断开后自动重连。
+2. QQPilot 扫描到未读会话后推送 `NewMessage`，其中带聊天名称与消息列表。
+3. 插件跳过 `ownByMySelf` 的消息和已经处理过的消息，把剩下的新消息合并成一个 AstrBot 消息事件。
+4. AstrBot 的完整消息管线处理该事件，插件收集回复。
+5. 回复通过 `SendMessage` 发回该聊天：多段文本各自成为一条消息，图片、音频、文件随第一条消息一起发送。
 
 ### 会话归类回退
 
@@ -153,6 +187,8 @@ Windows 的 `get_chat_name2.exe` 可以直接保留原名放在 `data` 目录中
 | 一直等到超时后得到空回复 | AstrBot 没有产生回复：检查模型、人格、唤醒或日志；可查阅 `/health` 的 `store` 与 `active_requests` |
 | QQPilot 收到 401 | 检查 `server.auth_token` 与 QQPilot 的 `api_key` 是否一致 |
 | 群聊被拆成多个会话 | 确认 `get_chat_name` 能稳定返回相同标题；或关闭它后让历史归类回退接管（历史归类只在有足够重合时才能合并群） |
+| WebSocket 模式连不上 | 确认 QQPilot 的「服务器」已选为 WebSocket 且启用了无障碍树；检查 `websocket.url` 的端口与 `config.ini` 的 `websocket_port` 是否一致；QQPilot 未启动时插件会按 `websocket.reconnect_sec` 持续重连 |
+| WebSocket 模式下没有回复 | 查看日志里是否出现 `No enabled QQPilot platform adapter`；WebSocket 模式不会调用 `get_chat_name`，聊天名称直接来自 QQPilot |
 
 `/health` 示例：
 
@@ -173,7 +209,7 @@ Windows 的 `get_chat_name2.exe` 可以直接保留原名放在 `data` 目录中
 
 ## 限制
 
-- 不支持主动消息：AstrBot 的主动推送需要平台适配器有对应的会话通道，本插件只处理等待中的 ChatCompletion 请求。
+- 不支持主动消息：AstrBot 的主动推送需要平台适配器有对应的会话通道，本插件只处理等待中的 ChatCompletion 请求与 WebSocket 推送。
 - QQPilot 请求里没有真实 QQ 群号和 QQ 用户号；会话 ID 来自 `get_chat_name` 标题或历史推断，用户 ID 来自昵称的稳定哈希。
 - `get_chat_name` 依赖截屏与 OCR；`UploadFiles` 依赖当前 QQ 窗口。二者都需要 QQ 处于可操作状态。
 - 纯图片且没有任何聊天文本条目的请求没有用户名，插件会跳过该条目（与参考适配器一致）。
