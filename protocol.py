@@ -438,6 +438,34 @@ def parse_new_message(payload: dict[str, Any]) -> NewMessagePush:
     return NewMessagePush(chat_name=chat_name, messages=messages)
 
 
+def build_ws_request(
+    operation: str,
+    api_key: str = "",
+    **fields: Any,
+) -> dict[str, Any]:
+    """Build one WebSocket request payload.
+
+    QQPilot checks the ``authorization`` field of every request against its
+    ``api_key``. The field is left out when no key is configured, which keeps
+    the client usable with servers that do not require one.
+
+    Args:
+        operation: The operation of the request.
+        api_key: QQPilot's ``api_key``, empty when the server needs none.
+        **fields: The remaining fields of the request.
+
+    Returns:
+        The request payload.
+    """
+
+    payload: dict[str, Any] = {"operation": operation}
+    payload.update(fields)
+    key = (api_key or "").strip()
+    if key:
+        payload["authorization"] = key
+    return payload
+
+
 def build_ws_messages(
     texts: Sequence[str],
     images: Sequence[str] = (),

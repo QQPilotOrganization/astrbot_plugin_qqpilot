@@ -388,5 +388,24 @@ class WebSocketProtocolTests(unittest.TestCase):
         self.assertEqual(only_image[0]["image"], ["data:image/png;base64,AAAA"])
 
 
+class WebSocketRequestTests(unittest.TestCase):
+    def test_request_carries_the_authorization_field(self):
+        payload = protocol.build_ws_request(
+            "SendMessage",
+            "secret",
+            identifier="测试群",
+            messages=[{"content": "你好"}],
+        )
+        self.assertEqual(payload["operation"], "SendMessage")
+        self.assertEqual(payload["authorization"], "secret")
+        self.assertEqual(payload["identifier"], "测试群")
+
+    def test_request_without_a_key_has_no_authorization_field(self):
+        self.assertNotIn("authorization", protocol.build_ws_request("GetChatNames"))
+        self.assertNotIn(
+            "authorization", protocol.build_ws_request("GetChatNames", "   ")
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

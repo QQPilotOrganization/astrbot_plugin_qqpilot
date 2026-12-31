@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import os
 from pathlib import Path
 from typing import Any, Optional
 
@@ -511,6 +512,16 @@ class QQPilotPlugin(Star):
                 "WebSocket mode needs websocket.url, the client was not started"
             )
             return
+        api_key = str(self._get("websocket", "api_key", "") or "").strip()
+        if not api_key:
+            # QQPilot reads its api_key from the environment as well.
+            api_key = os.environ.get("QQPILOT_LLM_API_KEY", "").strip()
+        if not api_key:
+            logger.info(
+                "No websocket.api_key is configured; QQPilot must not require "
+                "authorization for this connection to receive messages"
+            )
+
         client = QQPilotWebSocketClient(
             url,
             on_new_message=self._enqueue_ws_push,
@@ -519,6 +530,7 @@ class QQPilotPlugin(Star):
             request_timeout_sec=float(
                 self._get("websocket", "request_timeout_sec", 60)
             ),
+            api_key=api_key,
         )
         self._ws_client = client
         await client.start()

@@ -85,6 +85,13 @@
         "default": "ws://127.0.0.1:8765",
         "hint": "端口对应 QQPilot config.ini 里的 websocket_port（默认 8765）。QQPilot 与 AstrBot 不在同一台机器时填写它的局域网地址。"
       },
+      "api_key": {
+        "type": "string",
+        "description": "QQPilot api_key（可选）",
+        "default": "",
+        "secret": true,
+        "hint": "QQPilot 的 WebSocket API（Malachite API v1.0.1+）会校验每个请求的 authorization 字段：QQPilot 设置了 api_key 时，这里必须填相同的值，否则连接收不到任何消息。留空表示 QQPilot 未开启鉴权；也可以用环境变量 QQPILOT_LLM_API_KEY 提供。"
+      },
       "reconnect_sec": {
         "type": "int",
         "description": "重连间隔（秒）",

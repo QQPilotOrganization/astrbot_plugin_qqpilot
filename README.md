@@ -49,11 +49,13 @@ QQPilot 1.5.21+ 与 QQPilotLinux-Next 都支持 WebSocket 模式，这时 **QQPi
 
 1. 在 QQPilot 的「模型与接口」页把「服务器」选为 **WebSocket**（等价于 `config.ini` 里的 `server_url = websocket`），并**启用「无障碍树」**，否则 QQPilot 会报错退出。
 2. 在插件设置里把「模式」改为 `websocket`，确认 `websocket.url` 指向 QQPilot 的监听地址（默认 `ws://127.0.0.1:8765`，对应 `config.ini` 的 `websocket_port`）。
-3. 重新加载插件。日志出现 `Connected to the QQPilot WebSocket` 即表示连上；`/health` 的 `websocket.connected` 为 `true`。
+3. **QQPilot 设置了 `api_key` 时**，还要把相同的值填进插件的 `websocket.api_key`（也可以用环境变量 `QQPILOT_LLM_API_KEY`）。QQPilot 的 WebSocket API（Malachite API v1.0.1+）会校验每个请求的 `authorization` 字段，密钥不一致时连接能建立、但一条消息也收不到。
+4. 重新加载插件。日志出现 `Connected to the QQPilot WebSocket` 即表示连上；`/health` 的 `websocket.connected` 与 `websocket.authorized` 都为 `true`。
 
 WebSocket 模式下的行为：
 
 - QQPilot 会扫描未读会话，读取到消息后主动推送 `NewMessage`；插件把它转换成 AstrBot 消息事件，再把回复通过 `SendMessage` 发回该会话。
+- 连接建立后插件会先发一条 `GetChatNames` 完成鉴权；只有鉴权通过的连接才会收到推送，之后的每个请求也都带上 `authorization`。
 - 聊天名称由 QQPilot 直接给出，因此 **不再需要 `get_chat_name`** 做 OCR 归类，群聊会话 ID 也更稳定。
 - QQPilot 不做去重，同一条消息可能连续推送多次，插件按消息指纹去重，只会触发一次回复。
 - QQPilot 也会把它自己发出的消息推回来（`ownByMySelf`），插件会跳过它们，避免自问自答。
@@ -71,6 +73,8 @@ WebSocket 模式下的行为：
 程序按以下顺序查找：配置目录本身 → 配置目录的 `data` 子目录 → 配置目录的 `scripts` 子目录。留空或目录里没有对应程序时，插件不会报错，而是自动回退。
 
 Windows 的 `get_chat_name2.exe` 可以直接保留原名放在 `data` 目录中，也可以按 QQPilot 文档改名为 `get_chat_name.exe`；`UploadFiles.exe` 与 `config.ini` 一起放在该目录中。
+
+> 1.5.21+ 的发布包不再自带 `UploadFiles.exe`（QQPilot 自己改用内置的 `uploadFile.dll` 上传），它仍然在 DLC 里，需要自己复制到 `data` 目录。命令行用法没有变化：`UploadFiles.exe <文件...>`，现在也支持直接传目录。
 
 ### get_chat_name：读取当前聊天名称
 
@@ -114,6 +118,7 @@ Windows 的 `get_chat_name2.exe` 可以直接保留原名放在 `data` 目录中
 | `qqpilot.helper_timeout_sec` | `90` | 单个辅助程序调用超时 |
 | `connection.mode` | `http` | 接入模式：`http` 或 `websocket` |
 | `websocket.url` | `ws://127.0.0.1:8765` | QQPilot 的 WebSocket 地址（仅 websocket 模式） |
+| `websocket.api_key` | 空 | QQPilot 的 api_key；留空时也读环境变量 `QQPILOT_LLM_API_KEY` |
 | `websocket.reconnect_sec` | `5` | 断线后的重连间隔 |
 | `websocket.request_timeout_sec` | `60` | 等待 QQPilot 回复 `ok:true` 的超时 |
 | `server.host` | `127.0.0.1` | HTTP 监听地址 |
@@ -188,6 +193,7 @@ WebSocket 模式的流程：
 | QQPilot 收到 401 | 检查 `server.auth_token` 与 QQPilot 的 `api_key` 是否一致 |
 | 群聊被拆成多个会话 | 确认 `get_chat_name` 能稳定返回相同标题；或关闭它后让历史归类回退接管（历史归类只在有足够重合时才能合并群） |
 | WebSocket 模式连不上 | 确认 QQPilot 的「服务器」已选为 WebSocket 且启用了无障碍树；检查 `websocket.url` 的端口与 `config.ini` 的 `websocket_port` 是否一致；QQPilot 未启动时插件会按 `websocket.reconnect_sec` 持续重连 |
+| WebSocket 连上了却收不到消息 | QQPilot 设置了 `api_key` 时，插件的 `websocket.api_key` 必须一致；日志里的 `QQPilot refused the WebSocket authorization` 就是密钥不匹配，`/health` 的 `websocket.authorized` 会是 `false` |
 | WebSocket 模式下没有回复 | 查看日志里是否出现 `No enabled QQPilot platform adapter`；WebSocket 模式不会调用 `get_chat_name`，聊天名称直接来自 QQPilot |
 
 `/health` 示例：
